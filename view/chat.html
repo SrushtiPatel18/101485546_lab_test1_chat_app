@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Chat Room</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <style>
+    #chatBox { height: 380px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 8px; }
+    .msg { padding: 6px 10px; margin: 6px 0; border-radius: 10px; background: white; }
+    .sys { font-style: italic; color: #666; }
+  </style>
+</head>
+<body class="bg-light">
+<div class="container mt-3">
+  <div class="d-flex justify-content-between align-items-center">
+    <h4>Chat app</h4>
+    <div>
+      <button id="btnLeave" class="btn btn-warning btn-sm">Leave Room</button>
+      <button id="btnLogout" class="btn btn-danger btn-sm">Logout</button>
+    </div>
+  </div>
+
+  <div class="row mt-3">
+    <div class="col-3">
+      <div class="card p-2">
+        <div><b>Room name:</b> <span id="roomName"></span></div>
+        <hr/>
+        <div><b>Members:</b></div>
+        <ul id="members" class="list-group mt-2"></ul>
+      </div>
+
+      <div class="card p-2 mt-3">
+        <div><b>Private Chat</b></div>
+        <input id="toUser" class="form-control mt-2" placeholder="to_user (username)">
+        <div id="typing" class="text-muted mt-1" style="min-height: 18px;"></div>
+        <input id="privateMsg" class="form-control mt-2" placeholder="Private message">
+        <button id="btnPrivateSend" class="btn btn-secondary w-100 mt-2">Send Private</button>
+      </div>
+    </div>
+
+    <div class="col-9">
+      <div id="chatBox"></div>
+
+      <div class="input-group mt-2">
+        <input id="msgInput" class="form-control" placeholder="Type your message here...">
+        <button id="btnSend" class="btn btn-primary">Send</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script>
+  const socket = io();
+
+  const user = JSON.parse(localStorage.getItem("user") || "null");
+  const room = localStorage.getItem("room");
+
+  if (!user || !room) window.location.href = "login.html";
+
+  $("#roomName").text(room);
+
+  // Join room
+  socket.emit("joinRoom", { username: user.username, room });
+
+  function addMessage(html) {
+    $("#chatBox").append(html);
+    $("#chatBox").scrollTop($("#chatBox")[0].scrollHeight);
+  }
+
+  // Members list
+  socket.on("roomUsers", (users) => {
+    $("#members").empty();
+    users.forEach(u => $("#members").append(`<li class="list-group-item p-1">${u}</li>`));
+  });
+
+  // System messages
+  socket.on("systemMessage", (text) => {
+    addMessage(`<div class="msg sys">${text}</div>`);
+  });
+
+  // Room messages
+  socket.on("roomMessage", (m) => {
+    if (m.room !== room) return;
+    addMessage(`<div class="msg"><b>${m.from_user}:</b> ${m.message}</div>`);
+  });
+
+  // Send room message
+  $("#btnSend").click(() => {
+    const message = $("#msgInput").val().trim();
+    if (!message) return;
+
+    socket.emit("roomMessage", { from_user: user.username, room, message });
+    $("#msgInput").val("");
+  });
+
+  $("#msgInput").keypress((e) => {
+    if (e.which === 13) $("#btnSend").click();
+  });
+
+  // Leave room
+  $("#btnLeave").click(() => {
+    socket.emit("leaveRoom");
+    localStorage.removeItem("room");
+    window.location.href = "join.html";
+  });
+
+  // Logout
+  $("#btnLogout").click(() => {
+    socket.emit("leaveRoom");
+    localStorage.removeItem("user");
+    localStorage.removeItem("room");
+    window.location.href = "login.html";
+  });
+
+  // PRIVATE MESSAGES (receive)
+  socket.on("privateMessage", (m) => {
+    const me = user.username;
+    if (!((m.from_user === me && m.to_user === $("#toUser").val().trim()) || (m.to_user === me))) return;
+
+    addMessage(`<div class="msg"><span class="text-primary"><b>PM</b></span> <b>${m.from_user} ➜ ${m.to_user}:</b> ${m.message}</div>`);
+  });
+
+  // Send private message
+  $("#btnPrivateSend").click(() => {
+    const to_user = $("#toUser").val().trim();
+    const message = $("#privateMsg").val().trim();
+    if (!to_user || !message) return alert("Enter to_user and message");
+
+    socket.emit("privateMessage", { from_user: user.username, to_user, message });
+    $("#privateMsg").val("");
+    socket.emit("typingPrivate", { from_user: user.username, to_user, isTyping: false });
+  });
+
+  let typingTimer;
+  $("#privateMsg").on("input", () => {
+    const to_user = $("#toUser").val().trim();
+    if (!to_user) return;
+
+    socket.emit("typingPrivate", { from_user: user.username, to_user, isTyping: true });
+
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => {
+      socket.emit("typingPrivate", { from_user: user.username, to_user, isTyping: false });
+    }, 800);
+  });
+
+  socket.on("typingPrivate", ({ from_user, to_user, isTyping }) => {
+  console.log("Typing event received:", from_user, to_user, isTyping);
+
+  if (to_user === user.username) {
+    $("#typing").text(isTyping ? `${from_user} is typing...` : "");
+  }
+});
+</script>
+</body>
+</html>
